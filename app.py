@@ -1,20 +1,49 @@
-FROM python:3.9-slim
+from flask import Flask, jsonify
+import mysql.connector
+import os
+import time
 
-ENV PYTHONDONTWRITEBYTECODE 1
-ENV PYTHONUNBUFFERED 1
+app = Flask(__name__)
 
-WORKDIR /app
+def get_db_connection():
+    retries = 5
+    while retries > 0:
+        try:
+            conn = mysql.connector.connect(
+                host=os.environ.get("DB_HOST", "db"),
+                user=os.environ.get("DB_USER", "root"),
+                password=os.environ.get("DB_PASSWORD", "example"),
+                database=os.environ.get("DB_NAME", "test_db"),
+            )
+            return conn
+        except mysql.connector.Error:
+            retries -= 1
+            time.sleep(5)
+    return None
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libc-dev \
-    && rm -rf /var/lib/apt/lists/*
+@app.route("/")
+def index():
+    connection = get_db_connection()
+    if connection:
+        cursor = connection.cursor()
+        cursor.execute("SELECT * FROM greetings")
+        rows = cursor.fetchall()
+        cursor.close()
+        connection.close()
+        return jsonify(rows)
+    return jsonify({"error": "No se pudo conectar a la base de datos"}), 500
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .
-
-EXPOSE 5000
-
-CMD ["python", "app.py"]
+if __name__ == "__main__":
+    connection = get_db_connection()
+    if connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS greetings (id INT AUTO_INCREMENT PRIMARY KEY, message VARCHAR(255));"
+        )
+        cursor.execute("DELETE FROM greetings")
+        cursor.execute("INSERT INTO greetings (message) VALUES ('Hola mundo');")
+        connection.commit()
+        cursor.close()
+        connection.close()
+    
+    app.run(host="0.0.0.0", port=5000, debug=True)
